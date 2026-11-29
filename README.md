@@ -2,6 +2,10 @@
 
 A lightweight iOS library that lets you inspect, debug, and export your app's network traffic — all from inside the app itself, with no extra tools required.
 
+<p align="center">
+  <img src="docs/demo.gif" width="320" alt="Demo app: running requests, then browsing a primary and fallback chain in the inspector">
+</p>
+
 ---
 
 ## What it does
