@@ -217,13 +217,13 @@ public final class NetworkInspectorURLProtocol: URLProtocol {
         task: URLSessionTask,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        if let taskDelegate = forwardedDelegate as? URLSessionTaskDelegate,
-           taskDelegate.responds(to: #selector(URLSessionTaskDelegate.urlSession(_:task:didReceive:completionHandler:))) {
-            taskDelegate.urlSession?(session, task: task, didReceive: challenge, completionHandler: completionHandler)
-            return
-        }
-
-        if let sessionDelegate = forwardedDelegate {
+        // Same routing URLSession applies: connection-level challenges go to
+        // the session-level method when the delegate has one, everything else
+        // to the task-level method. A delegate with neither gets the default
+        // handling, so the load can't stall waiting for an answer.
+        if Self.sessionLevelMethods.contains(challenge.protectionSpace.authenticationMethod),
+           let sessionDelegate = forwardedDelegate,
+           sessionDelegate.responds(to: #selector(URLSessionDelegate.urlSession(_:didReceive:completionHandler:))) {
             sessionDelegate.urlSession?(
                 session,
                 didReceive: challenge,
@@ -232,7 +232,45 @@ public final class NetworkInspectorURLProtocol: URLProtocol {
             return
         }
 
+        if let taskDelegate = forwardedDelegate as? URLSessionTaskDelegate,
+           taskDelegate.responds(to: #selector(URLSessionTaskDelegate.urlSession(_:task:didReceive:completionHandler:))) {
+            taskDelegate.urlSession?(session, task: task, didReceive: challenge, completionHandler: completionHandler)
+            return
+        }
+
         completionHandler(.performDefaultHandling, nil)
+    }
+
+    private static let sessionLevelMethods: Set<String> = [
+        NSURLAuthenticationMethodServerTrust,
+        NSURLAuthenticationMethodClientCertificate,
+        NSURLAuthenticationMethodNTLM,
+        NSURLAuthenticationMethodNegotiate
+    ]
+
+    /// Lets the host's delegate decide about a redirect. Returning `nil` there
+    /// delivers the redirect response itself to the caller.
+    fileprivate func willRedirect(
+        session: URLSession,
+        task: URLSessionTask,
+        response: HTTPURLResponse,
+        newRequest: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        let selector = #selector(URLSessionTaskDelegate.urlSession(_:task:willPerformHTTPRedirection:newRequest:completionHandler:))
+        guard let delegate = forwardedDelegate as? URLSessionTaskDelegate,
+              delegate.responds(to: selector)
+        else {
+            completionHandler(newRequest)
+            return
+        }
+        delegate.urlSession?(
+            session,
+            task: task,
+            willPerformHTTPRedirection: response,
+            newRequest: newRequest,
+            completionHandler: completionHandler
+        )
     }
 
     fileprivate func didComplete(error: Error?) {
@@ -368,6 +406,26 @@ private final class MultiplexingSessionDelegate: NSObject, URLSessionDataDelegat
             challenge: challenge,
             session: session,
             task: task,
+            completionHandler: completionHandler
+        )
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let handler = handler(for: task) else {
+            completionHandler(nil)
+            return
+        }
+        handler.willRedirect(
+            session: session,
+            task: task,
+            response: response,
+            newRequest: request,
             completionHandler: completionHandler
         )
     }

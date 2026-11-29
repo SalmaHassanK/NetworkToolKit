@@ -125,7 +125,7 @@ final class ChainDetailVC: UIViewController {
             return
         }
 
-        UIPasteboard.general.string = text
+        UIPasteboard.general.copyOnThisDevice(text)
         showCopiedToast()
     }
 

@@ -177,14 +177,12 @@ public final class APILogsPanelVC: UIViewController {
             context: ExportContext(environment: uiConfiguration.environment),
             barButton: shareBarItem,
             chains: { allChains.map(ExportableChain.init(chain:)) },
-            plainText: { [weak self] in
-                guard let self else { return (name: "", content: "") }
-                let content = APILogExporter.exportAll(chains: allChains, insights: self.uiConfiguration.insights)
+            plainText: { [uiConfiguration] in
+                let content = APILogExporter.exportAll(chains: allChains, insights: uiConfiguration.insights)
                 return (name: APILogExporter.allLogsFileName, content: content)
             },
-            markdown: { [weak self] in
-                guard let self else { return (name: "", content: "") }
-                let content = APILogExporter.exportAllMarkdownCollapsible(chains: allChains, insights: self.uiConfiguration.insights)
+            markdown: { [uiConfiguration] in
+                let content = APILogExporter.exportAllMarkdownCollapsible(chains: allChains, insights: uiConfiguration.insights)
                 return (name: APILogExporter.allLogsMarkdownFileName, content: content)
             }
         )

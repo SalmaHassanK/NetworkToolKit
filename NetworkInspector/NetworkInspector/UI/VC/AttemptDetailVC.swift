@@ -14,7 +14,7 @@
 // Shows only the payload section — no stat bar or request/response tabs.
 //
 // ## Large-body handling
-// Bodies larger than 64 KB are truncated with a visible warning banner to prevent
+// Bodies larger than 32 KB are truncated with a visible warning banner to prevent
 // the UI from hanging on multi-megabyte payloads.
 
 import UIKit
@@ -97,7 +97,7 @@ final class AttemptDetailVC: UIViewController {
             return
         }
 
-        UIPasteboard.general.string = text
+        UIPasteboard.general.copyOnThisDevice(text)
         showCopiedToast()
     }
 
@@ -215,7 +215,7 @@ final class AttemptDetailVC: UIViewController {
         let sizeString = ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .memory)
         let isTruncated = data.count > maxPreviewBytes
 
-        let workingData = isTruncated ? data.prefix(maxPreviewBytes) : data
+        let workingData = data.utf8SafePrefix(maxPreviewBytes)
         let warningMessage = isRequest ? "Large request" : "Large response"
 
         let header = isTruncated ? "⚠️ \(warningMessage) (\(sizeString)) — preview only shown\n\n" : ""

@@ -54,3 +54,13 @@ extension UIFont {
         ?? .systemFont(ofSize: size)
     }
 }
+
+// MARK: - Pasteboard
+
+extension UIPasteboard {
+    /// Copies recorded data without offering it to the user's other devices
+    /// through Universal Clipboard.
+    func copyOnThisDevice(_ text: String) {
+        setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
+    }
+}

@@ -34,7 +34,7 @@ Or add it to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/SalmaHassanK/NetworkToolKit.git", from: "2.0.0")
+    .package(url: "https://github.com/SalmaHassanK/NetworkToolKit.git", from: "2.1.0")
 ],
 targets: [
     .target(name: "YourTarget", dependencies: ["NetworkToolKit"])
@@ -155,7 +155,14 @@ Return `.directory(url)` instead to share a folder of files; the library zips it
 ## Limitations
 
 - Only requests issued with `dataTask(with:inspection:)` are recorded.
-- Redirects are followed internally, so your session delegate is not asked about them.
+- Authentication challenges and redirects are passed to the session delegate given to
+  `makeSession`. The session and task arguments it receives belong to the inspector's
+  internal session, not yours. Per-task delegates are not consulted. These callbacks run on the
+  inspector's own queue, not your session's `delegateQueue`.
+- Headers, including `Authorization` and `Cookie`, and bodies are recorded and exported
+  as they are. Treat shared logs as secrets.
+- Each recorded body is cut at 1 MB. Change this with
+  `NetworkInspectorConfiguration(maxBodyBytes:)`.
 
 ---
 

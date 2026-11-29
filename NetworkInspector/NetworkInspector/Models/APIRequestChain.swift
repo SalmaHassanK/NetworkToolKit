@@ -42,9 +42,12 @@ final class APIRequestChain {
     /// Appends a new attempt to the chain, or returns the existing one if an attempt
     /// with the same `request.id` already exists (idempotent).
     @discardableResult
-    func addAttemptOrReturnIfExist(request: AttemptRequest) -> APIAttempt {
+    func addAttemptOrReturnIfExist(
+        request: AttemptRequest,
+        decryptor: AttemptDecryptor? = nil
+    ) -> APIAttempt {
         if let existing = attempts.value.first(where: { $0.request.id == request.id }) { return existing }
-        let attempt = APIAttempt(request: request, index: httpAttempts.count)
+        let attempt = APIAttempt(request: request, index: httpAttempts.count, decryptor: decryptor)
         attempts.value.append(attempt)
         return attempt
     }

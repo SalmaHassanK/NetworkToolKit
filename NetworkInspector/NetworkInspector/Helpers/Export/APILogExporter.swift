@@ -9,7 +9,7 @@
 // ## Usage
 // ```swift
 // let text = APILogExporter.exportAll(chains: tracker.chains.value)
-// let url  = APILogExporter.writeTempFile(named: APILogExporter.allLogsFileName, content: text)
+// let url  = try APILogExporter.writeTempFile(named: APILogExporter.allLogsFileName, content: text)
 // // present UIActivityViewController with `url`
 // ```
 //
@@ -40,7 +40,7 @@ enum APILogExporter {
 
     private static var deviceInfo: String {
         let device = UIDevice.current
-        let name = device.name            // e.g. "iPhone 15 Pro"
+        let name = device.model           // "iPhone"; the user-assigned name may identify a person
         let systemVersion = device.systemVersion // e.g. "17.2"
         return "\(name) — iOS \(systemVersion)"
     }
@@ -63,7 +63,7 @@ enum APILogExporter {
 
     private static var deviceTag: String {
         let device = UIDevice.current
-        let model = device.name
+        let model = device.model
         let ios = device.systemVersion
         return "\(fileDateFormatter.string(from: Date()))_\(model)_iOS\(ios)"
     }
@@ -276,7 +276,7 @@ enum APILogExporter {
         lines.append("# 📡 API Network Logs")
         lines.append("")
         lines.append("- **📱 Device:** \(deviceInfo)")
-        if let environment { lines.append("- **🌍 Environment:** \(environment)") }
+        if let environment { lines.append("- **🌍 Environment:** \(htmlEscape(environment))") }
         lines.append("- **🏗️ Version:** \(appVersion) (\(buildNumber))")
         lines.append("- **📅 Generated:** \(timestampFormatter.string(from: Date()))")
         lines.append("- **📊 Total:** \(chains.count) request chain(s)")
@@ -322,7 +322,7 @@ enum APILogExporter {
         rows.append("- 🔔 **External:** \(chain.externalCompletionCount) event(s)")
         rows.append("- ↩️ **Fallbacks:** \(chain.fallbackCount)")
         for (label, value) in insights?.overviewRows(for: chain) ?? [] {
-            rows.append("- **\(label):** \(value)")
+            rows.append("- **\(htmlEscape(label)):** \(htmlEscape(value))")
         }
         return rows
     }
@@ -412,9 +412,7 @@ enum APILogExporter {
         return string
     }
 
-    static func writeTempFile(named name: String, content: String) -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        try? content.write(to: url, atomically: true, encoding: .utf8)
-        return url
+    static func writeTempFile(named name: String, content: String) throws -> URL {
+        try ExportStorage.write(Data(content.utf8), named: name)
     }
 }

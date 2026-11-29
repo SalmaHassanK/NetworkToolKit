@@ -99,7 +99,7 @@ public final class NetworkInspector {
     /// - Parameters:
     ///   - uiConfiguration: Title, badges/overview insights, and share formats.
     ///   - configuration: Eviction tunables (`maxChains`, `maxPendingChains`,
-    ///     `pendingChainTTL`). Defaults to the library's built-in values.
+    ///     `pendingChainTTL`, `maxBodyBytes`). Defaults to the library's built-in values.
     public func enable(
         uiConfiguration: NetworkInspectorUIConfiguration = .init(),
         configuration: NetworkInspectorConfiguration = .init()
@@ -107,6 +107,8 @@ public final class NetworkInspector {
         let recorder = InMemoryNetworkRecorder.shared
         recorder.environmentName = uiConfiguration.environment
         recorder.applyConfiguration(configuration)
+        ChainRegistry.shared.timeToLive = configuration.pendingChainTTL
+        _ = ExportStorage.removeLeftovers
         lock.lock()
         _recorder = recorder
         _uiConfiguration = uiConfiguration

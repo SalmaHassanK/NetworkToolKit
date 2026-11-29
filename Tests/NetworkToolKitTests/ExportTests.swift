@@ -14,7 +14,10 @@ final class ExportTests: XCTestCase {
             body: nil,
             startedAt: Date()
         ))
-        attempt.setResponse(AttemptResponse(httpStatusCode: 200, headers: [:], body: "{}", endedAt: Date()))
+        attempt.complete(
+            with: AttemptResponse(httpStatusCode: 200, headers: [:], body: "{}", endedAt: Date()),
+            outcome: .success(statusCode: 200)
+        )
         return chain
     }
 

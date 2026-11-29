@@ -71,16 +71,29 @@ final class ChainRegistry {
 
     private let lock = NSLock()
     private var chains: [String: InspectedChain] = [:]
+    private var _timeToLive: TimeInterval = NetworkInspectorConfiguration().pendingChainTTL
+
+    /// Chains with no activity for this long are dropped, so one that is never
+    /// completed can't stay forever. Zero or less keeps them.
+    var timeToLive: TimeInterval {
+        get { lock.lock(); defer { lock.unlock() }; return _timeToLive }
+        set { lock.lock(); defer { lock.unlock() }; _timeToLive = newValue }
+    }
 
     /// Returns the live chain for `correlationId`, creating one if none
     /// exists or the previous one already resolved.
     func chain(
         correlationId: String,
         tag: String,
-        defaultDecryptor: AttemptDecryptor?
+        defaultDecryptor: AttemptDecryptor?,
+        now: Date = Date()
     ) -> InspectedChain {
         lock.lock()
         defer { lock.unlock() }
+
+        if _timeToLive > 0 {
+            chains = chains.filter { now.timeIntervalSince($0.value.lastActivity) < _timeToLive }
+        }
 
         if let existing = chains[correlationId], existing.isResolved == false {
             return existing
@@ -137,6 +150,14 @@ final class InspectedChain {
     private let lock = NSLock()
     private var _state: State = .idle
     private var _watchdog: DispatchSourceTimer?
+    private var _lastActivity = Date()
+
+    /// When the chain was opened or last began or finished an attempt.
+    var lastActivity: Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return _lastActivity
+    }
 
     init(
         correlationId: String,
@@ -279,6 +300,7 @@ final class InspectedChain {
             return
         }
         _state = keepChainOpen ? .awaitingFollowUp : .resolved
+        _lastActivity = Date()
         if keepChainOpen {
             scheduleWatchdogLocked(for: mode)
         } else {
@@ -357,6 +379,7 @@ final class InspectedChain {
             ? decryptor
             : decryptor ?? defaultDecryptor
         lock.lock()
+        _lastActivity = Date()
         let currentState = _state
         switch currentState {
         case .idle:

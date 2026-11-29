@@ -39,7 +39,11 @@ final class InMemoryNetworkRecorder: NetworkInspectorRecorder, NetworkInspectorR
     /// did not supply one; the panel and export files omit the segment.
     /// Set by the host app at the moment it calls
     /// `NetworkInspector.shared.enable(uiConfiguration:configuration:)`.
-    var environmentName: String?
+    var environmentName: String? {
+        get { queue.sync { _environmentName } }
+        set { queue.sync(flags: .barrier) { _environmentName = newValue } }
+    }
+    private var _environmentName: String?
 
     private struct PendingEntry {
         let chain: APIRequestChain
@@ -92,6 +96,11 @@ final class InMemoryNetworkRecorder: NetworkInspectorRecorder, NetworkInspectorR
             var updated = chains.value
             updated.insert(chain, at: 0)
             if updated.count > maxChains {
+                // A chain that drops off the list can't be shown again, so
+                // stop holding its payloads.
+                for dropped in updated.dropFirst(maxChains) where pending[dropped.id]?.chain === dropped {
+                    pending.removeValue(forKey: dropped.id)
+                }
                 updated = Array(updated.prefix(maxChains))
             }
             chains.value = updated
@@ -128,22 +137,22 @@ final class InMemoryNetworkRecorder: NetworkInspectorRecorder, NetworkInspectorR
         // don't serialize recording across the app, then commit. The commit
         // targets the captured attempt object, so attempts appended in
         // between can't receive the wrong response.
-        let target: (chain: APIRequestChain, attempt: APIAttempt)? = queue.sync {
+        let target: (chain: APIRequestChain, attempt: APIAttempt, maxBodyBytes: Int)? = queue.sync {
             guard let chain = pending[correlationId]?.chain,
                   let attempt = chain.lastAttempt
             else { return nil }
-            return (chain, attempt)
+            return (chain, attempt, _configuration.maxBodyBytes)
         }
-        guard let (chain, attempt) = target else { return }
+        guard let (chain, attempt, maxBodyBytes) = target else { return }
 
         let (response, outcome) = Self.unpack(
             result: result,
-            decryptor: attempt.decryptor
+            decryptor: attempt.decryptor,
+            maxBodyBytes: maxBodyBytes
         )
 
         queue.sync(flags: .barrier) {
-            attempt.setResponse(response)
-            attempt.outcome = outcome
+            attempt.complete(with: response, outcome: outcome)
             if keepChainOpen == false {
                 pending.removeValue(forKey: correlationId)
                 chain.isResolved.value = true
@@ -177,11 +186,11 @@ final class InMemoryNetworkRecorder: NetworkInspectorRecorder, NetworkInspectorR
             target: request.target,
             httpMethod: request.method,
             headers: request.headers,
-            body: Self.decrypt(request.body, decryptor: decryptor) ?? request.body,
+            body: (Self.decrypt(request.body, decryptor: decryptor) ?? request.body)?
+                .recordable(limit: _configuration.maxBodyBytes),
             startedAt: request.startedAt
         )
-        let attempt = chain.addAttemptOrReturnIfExist(request: attemptRequest)
-        attempt.decryptor = decryptor
+        chain.addAttemptOrReturnIfExist(request: attemptRequest, decryptor: decryptor)
     }
 
     private func pruneLocked(now: Date) {
@@ -216,11 +225,12 @@ final class InMemoryNetworkRecorder: NetworkInspectorRecorder, NetworkInspectorR
     /// rendering of the ciphertext.
     private static func unpack(
         result: AttemptResult,
-        decryptor: AttemptDecryptor?
+        decryptor: AttemptDecryptor?,
+        maxBodyBytes: Int
     ) -> (response: AttemptResponse, outcome: AttemptOutcome) {
         switch result {
         case .success(let data, let response):
-            let body = renderBody(data, decryptor: decryptor)
+            let body = renderBody(data, decryptor: decryptor, limit: maxBodyBytes)
             let snapshot = AttemptResponse(
                 httpStatusCode: response.statusCode,
                 headers: response.headers,
@@ -230,18 +240,18 @@ final class InMemoryNetworkRecorder: NetworkInspectorRecorder, NetworkInspectorR
             let outcome: AttemptOutcome = {
                 guard let status = response.statusCode else { return .unknown }
                 switch status {
-                case 200..<300: return .success(statusCode: status)
-                case 400..<500: return .clientError(errorMessage: body ?? "HTTP \(status)")
+                case 200..<400: return .success(statusCode: status)
+                case 400..<500: return .clientError(errorMessage: body)
                 default:        return .serverError(
                     httpStatusCode: status,
-                    errorMessage: body ?? "HTTP \(status)"
+                    errorMessage: body
                 )
                 }
             }()
             return (snapshot, outcome)
 
         case .failure(let error, let partial, let response):
-            let body = partial.flatMap { renderBody($0, decryptor: decryptor) }
+            let body = partial.map { renderBody($0, decryptor: decryptor, limit: maxBodyBytes) }
             let snapshot = AttemptResponse(
                 httpStatusCode: response?.statusCode,
                 headers: response?.headers ?? [:],
@@ -253,18 +263,46 @@ final class InMemoryNetworkRecorder: NetworkInspectorRecorder, NetworkInspectorR
     }
 
     /// If a decryptor is present, try it; on success show plaintext, on
-    /// throw fall back to ciphertext base64. Without a decryptor, treat the
-    /// bytes as UTF-8 (plaintext) or fall back to base64 for binary payloads.
-    private static func renderBody(_ data: Data, decryptor: AttemptDecryptor?) -> String? {
-        if let decryptor, let plain = try? decryptor(data) {
-            return String(data: plain, encoding: .utf8) ?? plain.base64EncodedString()
-        } else {
-            return String(data: data, encoding: .utf8) ?? data.base64EncodedString()
-        }
+    /// throw fall back to the original bytes. Bytes that aren't UTF-8 are shown
+    /// as base64. At most `limit` bytes are kept.
+    private static func renderBody(_ data: Data, decryptor: AttemptDecryptor?, limit: Int) -> String {
+        let plain = decryptor.flatMap { try? $0(data) } ?? data
+        let kept = limit > 0 ? plain.utf8SafePrefix(limit) : plain
+        let text = String(data: kept, encoding: .utf8) ?? kept.base64EncodedString()
+        guard kept.count < plain.count else { return text }
+        return text + Data.truncationNotice(kept: kept.count, total: plain.count)
     }
 
     private static func decrypt(_ data: Data?, decryptor: AttemptDecryptor?) -> Data? {
         guard let data else { return nil }
         return try? decryptor?(data)
+    }
+}
+
+// MARK: - Body limits
+
+extension Data {
+    /// The first `limit` bytes, backing up so a UTF-8 character isn't split.
+    func utf8SafePrefix(_ limit: Int) -> Data {
+        guard count > limit else { return self }
+        var end = startIndex + Swift.max(limit, 0)
+        var steps = 0
+        while steps < 3, end > startIndex, self[end] & 0xC0 == 0x80 {
+            end -= 1
+            steps += 1
+        }
+        return Data(self[startIndex..<end])
+    }
+
+    static func truncationNotice(kept: Int, total: Int) -> String {
+        "\n… truncated (recorded \(kept) of \(total) bytes)"
+    }
+
+    /// This body cut to `limit` bytes with a notice appended. A limit of zero
+    /// or less keeps everything.
+    func recordable(limit: Int) -> Data {
+        guard limit > 0, count > limit else { return self }
+        let kept = utf8SafePrefix(limit)
+        return kept + Data(Self.truncationNotice(kept: kept.count, total: count).utf8)
     }
 }

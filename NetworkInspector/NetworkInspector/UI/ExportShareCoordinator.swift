@@ -68,7 +68,7 @@ struct ExportShareCoordinator {
         case .builtIn(let format):
             build = {
                 let (name, content) = format == .plainText ? plainText() : markdown()
-                return APILogExporter.writeTempFile(named: name, content: content)
+                return try APILogExporter.writeTempFile(named: name, content: content)
             }
 
         case .custom(let exporter):
@@ -84,7 +84,7 @@ struct ExportShareCoordinator {
             let result = Result { try build() }
             DispatchQueue.main.async {
                 switch result {
-                case .success(let url):     presentActivity(items: [url], from: viewController)
+                case .success(let url):     presentActivity(file: url, from: viewController)
                 case .failure(let error):   presentFailure(error, from: viewController)
                 }
             }
@@ -97,14 +97,10 @@ struct ExportShareCoordinator {
 
         switch artifact {
         case .file(let name, let contents):
-            let safeName = name.replacingOccurrences(of: "/", with: "_")
-            let url = fileManager.temporaryDirectory.appendingPathComponent(safeName)
-            try contents.write(to: url, options: .atomic)
-            return url
+            return try ExportStorage.write(contents, named: name)
 
         case .directory(let directory):
-            let zip = fileManager.temporaryDirectory
-                .appendingPathComponent(directory.lastPathComponent + ".zip")
+            let zip = try ExportStorage.newURL(named: directory.lastPathComponent + ".zip")
             var coordinationError: NSError?
             var copyError: Error?
             // `.forUploading` hands the accessor a zipped copy of a directory
@@ -115,8 +111,11 @@ struct ExportShareCoordinator {
                 error: &coordinationError
             ) { temporaryZip in
                 do {
-                    try? fileManager.removeItem(at: zip)
                     try fileManager.copyItem(at: temporaryZip, to: zip)
+                    try fileManager.setAttributes(
+                        [.protectionKey: FileProtectionType.completeUnlessOpen],
+                        ofItemAtPath: zip.path
+                    )
                 } catch {
                     copyError = error
                 }
@@ -126,8 +125,13 @@ struct ExportShareCoordinator {
         }
     }
 
-    private func presentActivity(items: [Any], from viewController: UIViewController) {
-        let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
+    private func presentActivity(file: URL, from viewController: UIViewController) {
+        let activity = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        activity.completionWithItemsHandler = { activityType, completed, _, _ in
+            // Backing out of one activity leaves the sheet open, so the file
+            // is still needed then.
+            if completed || activityType == nil { ExportStorage.remove(file) }
+        }
         activity.popoverPresentationController?.barButtonItem = barButton
         viewController.present(activity, animated: true)
     }

@@ -136,19 +136,25 @@ protocol NetworkInspectorRecorder: AnyObject {
 /// - `maxChains`: Maximum number of completed chains to retain.
 /// - `maxPendingChains`: Maximum number of unresolved chains to track.
 /// - `pendingChainTTL`: Time-to-live for unresolved chains before eviction.
+/// - `maxBodyBytes`: Largest request or response body kept per attempt; the
+///   rest is dropped from the log (the app still receives it). Zero or less
+///   keeps whole bodies.
 public struct NetworkInspectorConfiguration {
     public var maxChains: Int
     public var maxPendingChains: Int
     public var pendingChainTTL: TimeInterval
+    public var maxBodyBytes: Int
 
     public init(
         maxChains: Int = 200,
         maxPendingChains: Int = 500,
-        pendingChainTTL: TimeInterval = 15 * 60 // 15 minutes
+        pendingChainTTL: TimeInterval = 15 * 60, // 15 minutes
+        maxBodyBytes: Int = 1024 * 1024 // 1 MB
     ) {
         self.maxChains = maxChains
         self.maxPendingChains = maxPendingChains
         self.pendingChainTTL = pendingChainTTL
+        self.maxBodyBytes = maxBodyBytes
     }
 }
 
